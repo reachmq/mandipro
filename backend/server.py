@@ -609,6 +609,7 @@ async def get_cash_book(
 
 @api_router.post("/cash-book")
 async def create_cash_book_entry(data: CashBookEntryCreate, user: dict = Depends(get_current_user)):
+    nz = lambda v: 0 if v is None else v  # None-safe numeric coercion
     party_name = None
     if data.party_id:
         for coll in ["bepaaris", "dukandars", "advance_parties", "capital_partners"]:
@@ -624,8 +625,8 @@ async def create_cash_book_entry(data: CashBookEntryCreate, user: dict = Depends
         party_id=data.party_id,
         party_name=party_name,
         particulars=data.particulars,
-        amount=data.amount,
-        bf_disc=data.bf_disc,
+        amount=nz(data.amount),
+        bf_disc=nz(data.bf_disc),
         mode=data.mode
     )
     doc = entry.model_dump()
@@ -634,7 +635,7 @@ async def create_cash_book_entry(data: CashBookEntryCreate, user: dict = Depends
     await db.cash_book.insert_one(doc)
     await log_activity(
         "cash_book", doc["id"], "CREATE", {}, serialize_doc(dict(doc)),
-        summary=f"Cash: {data.type} {data.sub_type} {party_name or ''} ₹{data.amount} ({data.mode})",
+        summary=f"Cash: {data.type} {data.sub_type} {party_name or ''} ₹{nz(data.amount)} ({data.mode})",
         user_email=user.get("email", "unknown")
     )
     return serialize_doc(doc)
@@ -1353,18 +1354,19 @@ async def get_dukandar_ledger(as_on_date: Optional[str] = None, user: dict = Dep
     adjustments = await db.adjustments.find(adj_query).to_list(5000)
     
     ledger = []
+    nz = lambda v: 0 if v is None else v  # None-safe numeric coercion
     for d in serialize_docs(dukandars):
         d_sales = [s for s in serialize_docs(sales) if s["dukandar_id"] == d["id"]]
         d_cash = [c for c in serialize_docs(cash_entries) if c.get("party_id") == d["id"]]
         
-        purchases = sum(s.get("dukandar_amount") or s["gross_amount"] for s in d_sales)
-        discounts = sum(s["discount"] for s in d_sales)
-        receipts = sum(c["amount"] for c in d_cash if c.get("sub_type") == "RECEIPT")
-        refunds = sum(c["amount"] for c in d_cash if c.get("sub_type") == "REFUND")
+        purchases = sum(nz(s.get("dukandar_amount") or s.get("gross_amount")) for s in d_sales)
+        discounts = sum(nz(s.get("discount")) for s in d_sales)
+        receipts = sum(nz(c.get("amount")) for c in d_cash if c.get("sub_type") == "RECEIPT")
+        refunds = sum(nz(c.get("amount")) for c in d_cash if c.get("sub_type") == "REFUND")
         # BF_DISC: Only from standalone BF_DISC entries reduces balance
         # bf_disc field in RECEIPT is for expense tracking only (Amount already settles full balance)
-        bf_disc_standalone = sum(c["amount"] for c in d_cash if c.get("sub_type") == "BF_DISC")
-        bf_disc_in_receipt = sum(c.get("bf_disc", 0) for c in d_cash if c.get("sub_type") == "RECEIPT")
+        bf_disc_standalone = sum(nz(c.get("amount")) for c in d_cash if c.get("sub_type") == "BF_DISC")
+        bf_disc_in_receipt = sum(nz(c.get("bf_disc")) for c in d_cash if c.get("sub_type") == "RECEIPT")
         bf_disc_total = bf_disc_standalone + bf_disc_in_receipt  # For display only
         
         # Adjustments handling — covers all 6 directional cases for a Dukandar (receivable account):
@@ -1379,30 +1381,31 @@ async def get_dukandar_ledger(as_on_date: Optional[str] = None, user: dict = Dep
         expense_heads = ["MANDI_EXPENSE", "BF_DISCOUNT", "MHN_PERSONAL", "COMMISSION", "KK", "JB", "ZAKAT", "CASH", "BANK"]
         all_adjs = serialize_docs(adjustments)
         # debit_type=DUKANDAR (when this dukandar is on debit-side)
-        adj_debit_to_payable = sum(a["amount"] for a in all_adjs
+        adj_debit_to_payable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("debit_type") == "DUKANDAR" and a.get("debit_party_id") == d["id"]
             and a.get("credit_type") in PAYABLE_TYPES)
-        adj_debit_to_receivable = sum(a["amount"] for a in all_adjs
+        adj_debit_to_receivable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("debit_type") == "DUKANDAR" and a.get("debit_party_id") == d["id"]
             and a.get("credit_type") in RECEIVABLE_TYPES)
-        adj_debit_to_expense = sum(a["amount"] for a in all_adjs
+        adj_debit_to_expense = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("debit_type") == "DUKANDAR" and a.get("debit_party_id") == d["id"]
             and a.get("credit_type") in expense_heads)
         # credit_type=DUKANDAR (when this dukandar is on credit-side)
-        adj_credit_from_receivable = sum(a["amount"] for a in all_adjs
+        adj_credit_from_receivable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("credit_type") == "DUKANDAR" and a.get("credit_party_id") == d["id"]
             and a.get("debit_type") in RECEIVABLE_TYPES)
-        adj_credit_from_payable = sum(a["amount"] for a in all_adjs
+        adj_credit_from_payable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("credit_type") == "DUKANDAR" and a.get("credit_party_id") == d["id"]
             and a.get("debit_type") in PAYABLE_TYPES)
-        adj_credit_from_expense = sum(a["amount"] for a in all_adjs
+        adj_credit_from_expense = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("credit_type") == "DUKANDAR" and a.get("credit_party_id") == d["id"]
             and a.get("debit_type") in expense_heads)
         # Legacy aliases used by other parts of code
         adj_debit = adj_debit_to_payable + adj_debit_to_receivable + adj_debit_to_expense
         adj_writeoff = adj_credit_from_expense
         
-        net_receivable = d.get("opening_balance", 0) + purchases - discounts
+        opening = nz(d.get("opening_balance"))
+        net_receivable = opening + purchases - discounts
         # Refund (we paid dukandar) ADDS to balance — opposite of receipt
         balance = (net_receivable - receipts + refunds - bf_disc_standalone
                    - adj_debit_to_payable
@@ -1420,11 +1423,11 @@ async def get_dukandar_ledger(as_on_date: Optional[str] = None, user: dict = Dep
         # Tranches = Opening (if >0) + each sale; Payments = receipts + BF_disc + adj_debit + writeoffs + discounts
         from datetime import datetime as _dt
         tranches = []
-        opening_bal = d.get("opening_balance", 0)
+        opening_bal = opening
         if opening_bal > 0:
             tranches.append({"date": "Opening", "remaining": opening_bal})
         for s in sorted(d_sales, key=lambda x: x["date"]):
-            tranches.append({"date": s["date"], "remaining": s.get("dukandar_amount") or s["gross_amount"]})
+            tranches.append({"date": s["date"], "remaining": nz(s.get("dukandar_amount") or s.get("gross_amount"))})
         total_payments = receipts + bf_disc_standalone + adj_debit + adj_writeoff + discounts
         remaining_pay = total_payments
         for t in tranches:
@@ -1457,7 +1460,7 @@ async def get_dukandar_ledger(as_on_date: Optional[str] = None, user: dict = Dep
             "id": d["id"],
             "name": d["name"],
             "phone": d.get("phone", ""),
-            "opening": d.get("opening_balance", 0),
+            "opening": opening,
             "purchases": purchases,
             "discounts": discounts,
             "net_receivable": net_receivable,
@@ -1477,6 +1480,7 @@ async def get_dukandar_ledger(as_on_date: Optional[str] = None, user: dict = Dep
 # ============== BALANCE SHEET ==============
 @api_router.get("/balance-sheet")
 async def get_balance_sheet(as_on_date: Optional[str] = None, user: dict = Depends(require_admin)):
+    nz = lambda v: 0 if v is None else v  # None-safe numeric coercion
     settings = await get_settings()
     bepaari_ledger = await get_bepaari_ledger(as_on_date)
     dukandar_ledger = await get_dukandar_ledger(as_on_date)
@@ -1504,17 +1508,17 @@ async def get_balance_sheet(as_on_date: Optional[str] = None, user: dict = Depen
         p_type = p.get("partner_type")
         p_name = p.get("name")
         p_id = p.get("id")
-        p_opening = p.get("opening_balance", 0)
+        p_opening = nz(p.get("opening_balance"))
         
         # Calculate movement for this partner
-        partner_taken = sum(c["amount"] for c in cash_entries 
+        partner_taken = sum(nz(c.get("amount")) for c in cash_entries 
                           if c.get("type") == p_type and c.get("sub_type") == "TAKEN" and c.get("party_name") == p_name)
-        partner_repaid = sum(c["amount"] for c in cash_entries 
+        partner_repaid = sum(nz(c.get("amount")) for c in cash_entries 
                            if c.get("type") == p_type and c.get("sub_type") in ["REPAID", "WITHDRAWN"] and c.get("party_name") == p_name)
         # Adjustments touching this partner: Credit increases (we owe more), Debit decreases (settlement)
-        partner_adj_credits = sum(a["amount"] for a in adjustments
+        partner_adj_credits = sum(nz(a.get("amount")) for a in adjustments
                                   if a.get("credit_type") == p_type and a.get("credit_party_id") == p_id)
-        partner_adj_debits = sum(a["amount"] for a in adjustments
+        partner_adj_debits = sum(nz(a.get("amount")) for a in adjustments
                                  if a.get("debit_type") == p_type and a.get("debit_party_id") == p_id)
         
         partner_balance = p_opening + partner_taken - partner_repaid + partner_adj_credits - partner_adj_debits
@@ -1533,15 +1537,15 @@ async def get_balance_sheet(as_on_date: Optional[str] = None, user: dict = Depen
     loans = sum(p["amount"] for p in loans_list)
     amanat = sum(p["amount"] for p in amanat_list)
     
-    bepaari_payables = sum(b["balance"] for b in bepaari_ledger if b["balance"] > 0)
-    bepaari_advances = sum(-b["balance"] for b in bepaari_ledger if b["balance"] < 0)
-    patti = sum(d["balance"] for d in dukandar_ledger if d["balance"] > 0)
-    dukandar_advances = sum(-d["balance"] for d in dukandar_ledger if d["balance"] < 0)
+    bepaari_payables = sum(nz(b.get("balance")) for b in bepaari_ledger if nz(b.get("balance")) > 0)
+    bepaari_advances = sum(-nz(b.get("balance")) for b in bepaari_ledger if nz(b.get("balance")) < 0)
+    patti = sum(nz(d.get("balance")) for d in dukandar_ledger if nz(d.get("balance")) > 0)
+    dukandar_advances = sum(-nz(d.get("balance")) for d in dukandar_ledger if nz(d.get("balance")) < 0)
     
-    jb_collected = sum(b["jb"] for b in bepaari_ledger)
-    kk_collected = sum(b["kk"] for b in bepaari_ledger)
-    commission_earned = sum(b["commission"] for b in bepaari_ledger)
-    discounts_given = sum(d["discounts"] for d in dukandar_ledger)
+    jb_collected = sum(nz(b.get("jb")) for b in bepaari_ledger)
+    kk_collected = sum(nz(b.get("kk")) for b in bepaari_ledger)
+    commission_earned = sum(nz(b.get("commission")) for b in bepaari_ledger)
+    discounts_given = sum(nz(d.get("discounts")) for d in dukandar_ledger)
     
     # Rate difference: when dukandar_rate > bepaari rate, the extra goes to commission
     sales_query = {}
@@ -1549,89 +1553,89 @@ async def get_balance_sheet(as_on_date: Optional[str] = None, user: dict = Depen
         sales_query["date"] = {"$lte": as_on_date}
     all_sales = serialize_docs(await db.daily_sales.find(sales_query).to_list(10000))
     rate_difference = sum(
-        (s["dukandar_amount"] - s["gross_amount"])
+        (nz(s.get("dukandar_amount")) - nz(s.get("gross_amount")))
         for s in all_sales if s.get("dukandar_amount")
     )
     
-    jb_paid = sum(c["amount"] for c in cash_entries if c.get("sub_type") == "JB_PAID")
-    jb_total = settings.get("jb_opening", 0) + jb_collected - jb_paid
-    kk_total = settings.get("kk_opening", 0) + kk_collected
-    commission_total = settings.get("commission_opening", 0) + commission_earned + rate_difference - discounts_given
+    jb_paid = sum(nz(c.get("amount")) for c in cash_entries if c.get("sub_type") == "JB_PAID")
+    jb_total = nz(settings.get("jb_opening")) + jb_collected - jb_paid
+    kk_total = nz(settings.get("kk_opening")) + kk_collected
+    commission_total = nz(settings.get("commission_opening")) + commission_earned + rate_difference - discounts_given
     
-    zakat_prov = sum(c["amount"] for c in cash_entries if c.get("type") == "ZAKAT" and c.get("sub_type") == "PROVISION")
-    zakat_paid = sum(c["amount"] for c in cash_entries if c.get("type") == "ZAKAT" and c.get("sub_type") == "PAID")
-    zakat_total = settings.get("zakat_opening", 0) + zakat_prov - zakat_paid
+    zakat_prov = sum(nz(c.get("amount")) for c in cash_entries if c.get("type") == "ZAKAT" and c.get("sub_type") == "PROVISION")
+    zakat_paid = sum(nz(c.get("amount")) for c in cash_entries if c.get("type") == "ZAKAT" and c.get("sub_type") == "PAID")
+    zakat_total = nz(settings.get("zakat_opening")) + zakat_prov - zakat_paid
     
     cash_in_types = ["RECEIPT", "TAKEN", "RECEIVED"]
     # For RECEIPT entries, actual cash received = amount - bf_disc
     cash_in = sum(
-        (c["amount"] - c.get("bf_disc", 0)) if c.get("sub_type") == "RECEIPT" else c["amount"]
+        (nz(c.get("amount")) - nz(c.get("bf_disc"))) if c.get("sub_type") == "RECEIPT" else nz(c.get("amount"))
         for c in cash_entries 
         if c.get("mode") == "CASH" and c.get("sub_type") in cash_in_types
     )
-    cash_out = sum(c["amount"] for c in cash_entries if c.get("mode") == "CASH" and c.get("sub_type") not in cash_in_types)
-    cash_balance = settings.get("opening_cash", 0) + cash_in - cash_out
+    cash_out = sum(nz(c.get("amount")) for c in cash_entries if c.get("mode") == "CASH" and c.get("sub_type") not in cash_in_types)
+    cash_balance = nz(settings.get("opening_cash")) + cash_in - cash_out
     
     bank_modes = ["BANK", "UPI", "TRANSFER"]
     # For RECEIPT entries, actual bank received = amount - bf_disc
     bank_in = sum(
-        (c["amount"] - c.get("bf_disc", 0)) if c.get("sub_type") == "RECEIPT" else c["amount"]
+        (nz(c.get("amount")) - nz(c.get("bf_disc"))) if c.get("sub_type") == "RECEIPT" else nz(c.get("amount"))
         for c in cash_entries 
         if c.get("mode") in bank_modes and c.get("sub_type") in cash_in_types
     )
-    bank_out = sum(c["amount"] for c in cash_entries if c.get("mode") in bank_modes and c.get("sub_type") not in cash_in_types)
-    bank_balance = settings.get("opening_bank", 0) + bank_in - bank_out
+    bank_out = sum(nz(c.get("amount")) for c in cash_entries if c.get("mode") in bank_modes and c.get("sub_type") not in cash_in_types)
+    bank_balance = nz(settings.get("opening_bank")) + bank_in - bank_out
     
     exp_types = ["MANDI", "TRAVEL", "FOOD", "SALARY", "MISC", "OTHER"]
-    mandi_exp = sum(c["amount"] for c in cash_entries if c.get("sub_type") in exp_types)
+    mandi_exp = sum(nz(c.get("amount")) for c in cash_entries if c.get("sub_type") in exp_types)
     # BF_DISC: from standalone BF_DISC entries + bf_disc field in RECEIPT entries
-    bf_disc_standalone = sum(c["amount"] for c in cash_entries if c.get("sub_type") == "BF_DISC")
-    bf_disc_in_receipt = sum(c.get("bf_disc", 0) for c in cash_entries if c.get("sub_type") == "RECEIPT")
+    bf_disc_standalone = sum(nz(c.get("amount")) for c in cash_entries if c.get("sub_type") == "BF_DISC")
+    bf_disc_in_receipt = sum(nz(c.get("bf_disc")) for c in cash_entries if c.get("sub_type") == "RECEIPT")
     bf_disc = bf_disc_standalone + bf_disc_in_receipt
-    mhn_personal = sum(c["amount"] for c in cash_entries if c.get("sub_type") == "MHN_PERSONAL")
+    mhn_personal = sum(nz(c.get("amount")) for c in cash_entries if c.get("sub_type") == "MHN_PERSONAL")
     
-    mandi_total = settings.get("mandi_exp_opening", 0) + mandi_exp
-    bf_disc_total = settings.get("bf_disc_opening", 0) + bf_disc
-    mhn_total = settings.get("mhn_personal_opening", 0) + mhn_personal
+    mandi_total = nz(settings.get("mandi_exp_opening")) + mandi_exp
+    bf_disc_total = nz(settings.get("bf_disc_opening")) + bf_disc
+    mhn_total = nz(settings.get("mhn_personal_opening")) + mhn_personal
 
     # Add expense write-offs from JV entries to expense totals
-    jv_mandi_exp = sum(a["amount"] for a in adjustments if a.get("debit_type") == "MANDI_EXPENSE")
-    jv_bf_disc = sum(a["amount"] for a in adjustments if a.get("debit_type") == "BF_DISCOUNT")
+    jv_mandi_exp = sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "MANDI_EXPENSE")
+    jv_bf_disc = sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "BF_DISCOUNT")
     mandi_total += jv_mandi_exp
     bf_disc_total += jv_bf_disc
 
     # JV credits/debits to expense heads (settle the expense head e.g. via commission absorption)
-    mandi_total -= sum(a["amount"] for a in adjustments if a.get("credit_type") == "MANDI_EXPENSE")
-    bf_disc_total -= sum(a["amount"] for a in adjustments if a.get("credit_type") == "BF_DISCOUNT")
-    mhn_total += sum(a["amount"] for a in adjustments if a.get("debit_type") == "MHN_PERSONAL")
-    mhn_total -= sum(a["amount"] for a in adjustments if a.get("credit_type") == "MHN_PERSONAL")
+    mandi_total -= sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "MANDI_EXPENSE")
+    bf_disc_total -= sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "BF_DISCOUNT")
+    mhn_total += sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "MHN_PERSONAL")
+    mhn_total -= sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "MHN_PERSONAL")
 
     # JV touching income heads (COMMISSION/KK/JB)
     # Debit reduces the liability (we paid it out / settled), Credit increases (rare; e.g. correction)
-    commission_total += sum(a["amount"] for a in adjustments if a.get("credit_type") == "COMMISSION")
-    commission_total -= sum(a["amount"] for a in adjustments if a.get("debit_type") == "COMMISSION")
-    kk_total += sum(a["amount"] for a in adjustments if a.get("credit_type") == "KK")
-    kk_total -= sum(a["amount"] for a in adjustments if a.get("debit_type") == "KK")
-    jb_total += sum(a["amount"] for a in adjustments if a.get("credit_type") == "JB")
-    jb_total -= sum(a["amount"] for a in adjustments if a.get("debit_type") == "JB")
-    zakat_total += sum(a["amount"] for a in adjustments if a.get("credit_type") == "ZAKAT")
-    zakat_total -= sum(a["amount"] for a in adjustments if a.get("debit_type") == "ZAKAT")
+    commission_total += sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "COMMISSION")
+    commission_total -= sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "COMMISSION")
+    kk_total += sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "KK")
+    kk_total -= sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "KK")
+    jb_total += sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "JB")
+    jb_total -= sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "JB")
+    zakat_total += sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "ZAKAT")
+    zakat_total -= sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "ZAKAT")
 
     # JV touching cash/bank (e.g. excess commission withdrawn, contra cash-bank transfer)
-    cash_balance += sum(a["amount"] for a in adjustments if a.get("debit_type") == "CASH")
-    cash_balance -= sum(a["amount"] for a in adjustments if a.get("credit_type") == "CASH")
-    bank_balance += sum(a["amount"] for a in adjustments if a.get("debit_type") == "BANK")
-    bank_balance -= sum(a["amount"] for a in adjustments if a.get("credit_type") == "BANK")
+    cash_balance += sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "CASH")
+    cash_balance -= sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "CASH")
+    bank_balance += sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "BANK")
+    bank_balance -= sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "BANK")
     
     adv_receivables = []
     for ap in advance_parties:
-        given = sum(c["amount"] for c in cash_entries if c.get("type") == "ADVANCE" and c.get("sub_type") == "GIVEN" and c.get("party_name") == ap["name"])
-        received = sum(c["amount"] for c in cash_entries if c.get("type") == "ADVANCE" and c.get("sub_type") == "RECEIVED" and c.get("party_name") == ap["name"])
+        given = sum(nz(c.get("amount")) for c in cash_entries if c.get("type") == "ADVANCE" and c.get("sub_type") == "GIVEN" and c.get("party_name") == ap["name"])
+        received = sum(nz(c.get("amount")) for c in cash_entries if c.get("type") == "ADVANCE" and c.get("sub_type") == "RECEIVED" and c.get("party_name") == ap["name"])
         # JV: When ADVANCE party is on DEBIT side, they paid someone (reduces their receivable)
-        jv_paid = sum(a["amount"] for a in adjustments if a.get("debit_type") == "ADVANCE" and a.get("debit_party_id") == ap["id"])
+        jv_paid = sum(nz(a.get("amount")) for a in adjustments if a.get("debit_type") == "ADVANCE" and a.get("debit_party_id") == ap["id"])
         # JV: When ADVANCE party is on CREDIT side, someone paid into their account (increases their receivable)
-        jv_received = sum(a["amount"] for a in adjustments if a.get("credit_type") == "ADVANCE" and a.get("credit_party_id") == ap["id"])
-        bal = ap.get("opening_balance", 0) + given - received - jv_paid + jv_received
+        jv_received = sum(nz(a.get("amount")) for a in adjustments if a.get("credit_type") == "ADVANCE" and a.get("credit_party_id") == ap["id"])
+        bal = nz(ap.get("opening_balance")) + given - received - jv_paid + jv_received
         if bal != 0:
             adv_receivables.append({"id": ap["id"], "name": ap["name"], "amount": bal})
     
@@ -2078,12 +2082,13 @@ async def export_head_statement(
 
 @api_router.get("/dashboard")
 async def get_dashboard(user: dict = Depends(get_current_user)):
+    nz = lambda v: 0 if v is None else v  # None-safe numeric coercion
     today = datetime.utcnow().strftime("%Y-%m-%d")
     today_sales = serialize_docs(await db.daily_sales.find({"date": today}).to_list(100))
     balance_sheet = await get_balance_sheet()
     
     return {
-        "today": {"sales_count": len(today_sales), "sales_amount": sum(s["gross_amount"] for s in today_sales)},
+        "today": {"sales_count": len(today_sales), "sales_amount": sum(nz(s.get("gross_amount")) for s in today_sales)},
         "summary": {
             "cash_balance": balance_sheet["assets"]["cash_balance"],
             "bank_balance": balance_sheet["assets"]["bank_balance"],
