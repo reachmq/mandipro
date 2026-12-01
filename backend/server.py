@@ -1695,6 +1695,7 @@ async def _head_entries(head_name: str):
     """Build the full un-filtered chronological entry list for a given head.
     Each entry: {date, description, subtype, party_name, debit, credit, source, ref_id}"""
     settings = await get_settings()
+    nz = lambda v: 0 if v is None else v  # None-safe numeric coercion
     entries = []
 
     if head_name == "MANDI_EXPENSE":
@@ -1704,20 +1705,21 @@ async def _head_entries(head_name: str):
             entries.append({
                 "date": c["date"], "description": c.get("particulars") or c.get("sub_type", ""),
                 "subtype": c.get("sub_type", ""), "party_name": c.get("party_name", ""),
-                "debit": c.get("amount", 0), "credit": 0, "source": "cash_book", "ref_id": c.get("id"),
+                "debit": nz(c.get("amount")), "credit": 0, "source": "cash_book", "ref_id": c.get("id"),
                 "mode": c.get("mode", "")
             })
         # JV: debit_type == MANDI_EXPENSE increases; credit_type == MANDI_EXPENSE decreases
         adjs = serialize_docs(await db.adjustments.find({"$or": [{"debit_type": "MANDI_EXPENSE"}, {"credit_type": "MANDI_EXPENSE"}]}).to_list(5000))
         for a in adjs:
             is_debit = a.get("debit_type") == "MANDI_EXPENSE"
+            amt = nz(a.get("amount"))
             other_name = a.get("credit_party_name") if is_debit else a.get("debit_party_name")
             entries.append({
                 "date": a["date"],
                 "description": f"JV: {'Debit' if is_debit else 'Credit'} vs {other_name or ''} — {a.get('narration','')}".strip(),
                 "subtype": "JV", "party_name": other_name or "",
-                "debit": a["amount"] if is_debit else 0,
-                "credit": 0 if is_debit else a["amount"],
+                "debit": amt if is_debit else 0,
+                "credit": 0 if is_debit else amt,
                 "source": "adjustment", "ref_id": a.get("id"), "mode": ""
             })
 
@@ -1777,23 +1779,25 @@ async def _head_entries(head_name: str):
         cash = serialize_docs(await db.cash_book.find({"type": "ZAKAT"}).to_list(10000))
         for c in cash:
             is_provision = c.get("sub_type") == "PROVISION"
+            amt = nz(c.get("amount"))
             entries.append({
                 "date": c["date"], "description": c.get("particulars") or f"Zakat {c.get('sub_type','')}",
                 "subtype": c.get("sub_type", ""), "party_name": c.get("party_name", ""),
-                "debit": 0 if is_provision else c.get("amount", 0),
-                "credit": c.get("amount", 0) if is_provision else 0,
+                "debit": 0 if is_provision else amt,
+                "credit": amt if is_provision else 0,
                 "source": "cash_book", "ref_id": c.get("id"), "mode": c.get("mode", "")
             })
         adjs = serialize_docs(await db.adjustments.find({"$or": [{"debit_type": "ZAKAT"}, {"credit_type": "ZAKAT"}]}).to_list(5000))
         for a in adjs:
             is_debit = a.get("debit_type") == "ZAKAT"
+            amt = nz(a.get("amount"))
             other = a.get("credit_party_name") if is_debit else a.get("debit_party_name")
             entries.append({
                 "date": a["date"],
                 "description": f"JV: {'Debit' if is_debit else 'Credit'} vs {other or ''} — {a.get('narration','')}".strip(),
                 "subtype": "JV", "party_name": other or "",
-                "debit": a["amount"] if is_debit else 0,
-                "credit": 0 if is_debit else a["amount"],
+                "debit": amt if is_debit else 0,
+                "credit": 0 if is_debit else amt,
                 "source": "adjustment", "ref_id": a.get("id"), "mode": ""
             })
 
@@ -1891,10 +1895,10 @@ async def _head_entries(head_name: str):
         cash = serialize_docs(await db.cash_book.find({"mode": {"$in": modes}}).to_list(20000))
         for c in cash:
             is_in = c.get("sub_type") in cash_in_types
-            amt = c.get("amount", 0)
+            amt = nz(c.get("amount"))
             # RECEIPT: actual cash/bank = amount - bf_disc
             if c.get("sub_type") == "RECEIPT":
-                amt = amt - c.get("bf_disc", 0)
+                amt = amt - nz(c.get("bf_disc"))
             desc_parts = [f"{c.get('type','')} · {c.get('sub_type','')}"]
             if c.get("party_name"): desc_parts.append(c["party_name"])
             if c.get("particulars"): desc_parts.append(c["particulars"])
@@ -1907,13 +1911,14 @@ async def _head_entries(head_name: str):
         adjs = serialize_docs(await db.adjustments.find({"$or": [{"debit_type": head_name}, {"credit_type": head_name}]}).to_list(5000))
         for a in adjs:
             is_debit = a.get("debit_type") == head_name
+            amt = nz(a.get("amount"))
             other = a.get("credit_party_name") if is_debit else a.get("debit_party_name")
             entries.append({
                 "date": a["date"],
                 "description": f"JV: {'Debit' if is_debit else 'Credit'} vs {other or ''} — {a.get('narration','')}".strip(),
                 "subtype": "JV", "party_name": other or "",
-                "debit": a["amount"] if is_debit else 0,
-                "credit": 0 if is_debit else a["amount"],
+                "debit": amt if is_debit else 0,
+                "credit": 0 if is_debit else amt,
                 "source": "adjustment", "ref_id": a.get("id"), "mode": ""
             })
 
@@ -1988,12 +1993,13 @@ async def get_head_statement(
     all_entries.sort(key=lambda e: (e["date"], e.get("source", ""), e.get("ref_id") or ""))
 
     # 3. Compute effective opening (book_opening + everything before from_date)
+    nz = lambda v: 0 if v is None else v  # None-safe numeric coercion
     def signed_delta(e):
         # Delta to running balance in "natural" direction (positive when head grows)
         if meta["normal"] == "debit":
-            return e["debit"] - e["credit"]
+            return nz(e.get("debit")) - nz(e.get("credit"))
         else:
-            return e["credit"] - e["debit"]
+            return nz(e.get("credit")) - nz(e.get("debit"))
 
     filtered = []
     opening = book_opening
@@ -2012,8 +2018,8 @@ async def get_head_statement(
     for e in filtered:
         running += signed_delta(e)
         e["running_balance"] = running
-        total_debit += e["debit"]
-        total_credit += e["credit"]
+        total_debit += nz(e.get("debit"))
+        total_credit += nz(e.get("credit"))
 
     # 5. Subtype summary (mainly for MANDI_EXPENSE, but useful for all)
     subtype_summary = {}
@@ -2021,8 +2027,8 @@ async def get_head_statement(
         st = e.get("subtype") or "OTHER"
         if st not in subtype_summary:
             subtype_summary[st] = {"subtype": st, "debit": 0, "credit": 0, "count": 0}
-        subtype_summary[st]["debit"] += e["debit"]
-        subtype_summary[st]["credit"] += e["credit"]
+        subtype_summary[st]["debit"] += nz(e.get("debit"))
+        subtype_summary[st]["credit"] += nz(e.get("credit"))
         subtype_summary[st]["count"] += 1
     subtype_list = sorted(subtype_summary.values(),
                           key=lambda x: -(x["debit"] + x["credit"]))
