@@ -1,0 +1,34 @@
+{
+  "summary": "Tested the None-safety (nz) fix for GET /api/balance-sheet, GET /api/dukandar-ledger, GET /api/dashboard and POST /api/cash-book (backend only). All 35 tests pass, plus 9/9 JV directional tests. MAIN tenant (read-only): all 15 production reference values match exactly (difference under 1e-4 on values rounded to 2 decimals; BS difference=0). Dashboard cash/bank, dukandar-ledger patti and 11 head-statement closing balances all match the balance sheet. A read-only Mongo scan found no None or missing numeric value in main-tenant data where the old and new code would behave differently: dukandar_amount (null on 91, missing on 89) feeds `x or gross` / `if x`, and bf_disc (missing on 10) fed .get(...,0). So nz() leaves every result unchanged on live data. DEMO tenant: I inserted TEST_ docs with None values in a dukandar, an advance party, a capital partner, daily_sales fields, 13 cash_book entries and 12 adjustments, and set 9 settings opening keys to None. All 4 endpoints return 200, None counts as 0, and the dukandar math and control row are exactly as expected. POST /api/cash-book with amount=None returns 422 (Pydantic), so None cannot be stored. Cleanup: injected docs deleted by id, settings restored, demo DB back to its empty state. Main tenant was not written to.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/head-statement/{MANDI_EXPENSE,ZAKAT,CASH,BANK}", "issue": "OUT OF SCOPE, observation only. With a None cash_book.amount or adjustment.amount on the demo tenant, these return 500: TypeError int - NoneType in signed_delta at server.py:1994, called from get_head_statement at line 2013. The balance sheet now loads with such data, but these drill-downs would still crash. The user asked that nothing else be changed, so this is only flagged."},
+      {"endpoint": "/api/balance-sheet", "issue": "The display-only 'bf' fields (jb/kk/commission/mandi_expenses/bf_discount/mhn_personal .bf) still use settings.get(k, 0) without nz. If a setting is None the JSON shows bf=null. There is no crash and totals are correct."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_null_safety_bs_dukandar_dashboard.py",
+    "/app/backend/tests/test_bepaari_ledger_null_safety.py",
+    "/app/backend/tests/run_jv_noreset.sh",
+    "/app/test_reports/pytest/pytest_null_safety_iter12.xml",
+    "/app/test_reports/pytest/pytest_jv_directional.xml"
+  ],
+  "action_items": [
+    "None required for the requested scope.",
+    "Optional, only if the user approves: apply the same nz guard in the head-statement helpers (signed_delta / _head_entries) so the drill-downs don't 500 on None amounts."
+  ],
+  "critical_code_review_comments": [
+    "The diff is limited to wrapping values in nz() and switching x['k'] to x.get('k'). Every change is equivalent on data with no None values. dukandar purchases keeps the `dukandar_amount or gross_amount` semantics, and rate_difference keeps its `if s.get('dukandar_amount')` filter.",
+    "One side effect of switching ['k'] to .get('k'): a missing discount or gross_amount key no longer raises KeyError and now counts as 0. This is consistent with the intent."
+  ],
+  "updated_files": ["/app/backend/tests/test_null_safety_bs_dukandar_dashboard.py"],
+  "success_rate": {"backend": "100% (35/35 null-safety + main-tenant regression tests, 9/9 JV directional)", "frontend": "not tested (backend-only request)"},
+  "seed_data_creation": "Demo tenant only: TEST_<tag> docs written straight into test_database_demo (bepaaris, dukandars, advance_parties, capital_partners, daily_sales, cash_book, adjustments), then deleted by their inserted ids. The 9 settings opening keys were snapshotted, set to None, and restored to 0.0. 3 cash-book entries created through the API were deleted by id. The JV run's docs were cleaned up by an _id diff. Final demo counts are 0 in every collection. /api/demo/reset was NOT called. Main tenant: read-only, nothing written.",
+  "test_credentials": "admin@mandi.com / mandi@2026 (read-only), demo@mandipro.in / demo@2026 (mutations)",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run with -p no:xdist, because the fixtures are class-scoped injections. test_null_safety_bs_dukandar_dashboard.py's main-tenant REF values are the production numbers as of Dec 2026. Update them if the user enters new real transactions, otherwise those tests will fail. The demo DB was empty before testing, and test_balance_sheet_null_contributions_are_zero assumes that.",
+  "rca of the issue": "dict.get(k, 0) does not apply the default when the key exists with value None, so sum() / + raised TypeError and the endpoint returned 500. The nz() wrapper fixes this in all 4 requested functions; I confirmed it by injecting None values on the demo tenant. The same pattern remains in the head-statement code, which was not in scope."
+}
