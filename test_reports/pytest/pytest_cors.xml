@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="13" time="5.248" timestamp="2026-12-01T19:43:04.841128+00:00" hostname="agent-env-f86362f6-1b95-4035-8cea-5cc9e0d46613"><testcase classname="tests.test_cors_mandipro" name="test_preflight_prod_origin[/api/auth/login-POST-https://mandipro.in]" time="0.309" /><testcase classname="tests.test_cors_mandipro" name="test_preflight_prod_origin[/api/auth/login-POST-https://www.mandipro.in]" time="0.274" /><testcase classname="tests.test_cors_mandipro" name="test_preflight_prod_origin[/api/balance-sheet-GET-https://mandipro.in]" time="0.227" /><testcase classname="tests.test_cors_mandipro" name="test_preflight_prod_origin[/api/balance-sheet-GET-https://www.mandipro.in]" time="0.170" /><testcase classname="tests.test_cors_mandipro" name="test_login_post_with_prod_origin[https://mandipro.in]" time="0.406"><failure message="AssertionError: assert '*' == 'https://mandipro.in'&#10;  &#10;  - https://mandipro.in&#10;  + *">tests/test_cors_mandipro.py:47: in test_login_post_with_prod_origin
+    assert r.headers.get("access-control-allow-origin") == origin
+E   AssertionError: assert '*' == 'https://mandipro.in'
+E     
+E     - https://mandipro.in
+E     + *</failure></testcase><testcase classname="tests.test_cors_mandipro" name="test_login_post_with_prod_origin[https://www.mandipro.in]" time="0.460"><failure message="AssertionError: assert '*' == 'https://www.mandipro.in'&#10;  &#10;  - https://www.mandipro.in&#10;  + *">tests/test_cors_mandipro.py:47: in test_login_post_with_prod_origin
+    assert r.headers.get("access-control-allow-origin") == origin
+E   AssertionError: assert '*' == 'https://www.mandipro.in'
+E     
+E     - https://www.mandipro.in
+E     + *</failure></testcase><testcase classname="tests.test_cors_mandipro" name="test_balance_sheet_get_with_prod_origin[https://mandipro.in]" time="0.755"><failure message="AssertionError: assert '*' == 'https://mandipro.in'&#10;  &#10;  - https://mandipro.in&#10;  + *">tests/test_cors_mandipro.py:57: in test_balance_sheet_get_with_prod_origin
+    assert r.headers.get("access-control-allow-origin") == origin
+E   AssertionError: assert '*' == 'https://mandipro.in'
+E     
+E     - https://mandipro.in
+E     + *</failure></testcase><testcase classname="tests.test_cors_mandipro" name="test_balance_sheet_get_with_prod_origin[https://www.mandipro.in]" time="0.295"><failure message="AssertionError: assert '*' == 'https://www.mandipro.in'&#10;  &#10;  - https://www.mandipro.in&#10;  + *">tests/test_cors_mandipro.py:57: in test_balance_sheet_get_with_prod_origin
+    assert r.headers.get("access-control-allow-origin") == origin
+E   AssertionError: assert '*' == 'https://www.mandipro.in'
+E     
+E     - https://www.mandipro.in
+E     + *</failure></testcase><testcase classname="tests.test_cors_mandipro" name="test_wildcard_any_origin_preflight[https://random-example.com]" time="0.216" /><testcase classname="tests.test_cors_mandipro" name="test_wildcard_any_origin_preflight[http://localhost:3000]" time="0.187" /><testcase classname="tests.test_cors_mandipro" name="test_explicit_env_path_in_process" time="0.712" /><testcase classname="tests.test_cors_mandipro" name="test_head_statements_match_bs" time="0.601" /><testcase classname="tests.test_cors_mandipro" name="test_bepaaris_requires_auth" time="0.423" /></testsuite></testsuites>

@@ -1,0 +1,26 @@
+{
+  "summary": "Tested the mandipro.in CORS fix (backend only) with a new pytest file, 13 tests: 9 passed, 4 failed. PASSED: preflight OPTIONS from https://mandipro.in and https://www.mandipro.in to /api/auth/login and /api/balance-sheet returns 200, echoes the origin back and sends allow-credentials:true. Wildcard preflight from any origin still works. When CORS_ORIGINS is a fixed list (checked in-process with TestClient and CORS_ORIGINS=https://foo.example.com), both prod domains are added to the list and other origins are rejected with 400. Head-statement MANDI_EXPENSE and AMANAT closing balances still match /api/balance-sheet. /api/bepaaris returns 401 without a token and 200 with one. FAILED: real (non-preflight) POST /api/auth/login and GET /api/balance-sheet sent with Origin https://mandipro.in or www return 'access-control-allow-origin: *' together with 'access-control-allow-credentials: true' whenever the request has no Cookie header. The frontend sets axios.defaults.withCredentials = true (App.js:11), and browsers block a '*' response on a credentialed request. So the first login from https://mandipro.in (no cookies yet) would still fail in a browser while CORS_ORIGINS='*'.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "ALL /api/* (actual requests, CORS_ORIGINS='*')", "issue": "Starlette 0.37.2 CORSMiddleware with allow_origins=['*'] only echoes the origin back when the request has a Cookie header. Otherwise a real request gets 'Access-Control-Allow-Origin: *' plus 'Access-Control-Allow-Credentials: true'. The frontend uses withCredentials=true, so the browser rejects the response. Login from https://mandipro.in fails on a fresh browser with no backend cookies. The new code skips adding the prod domains when env is '*' (server.py:3062), so the wildcard path covers preflight but not real responses.", "priority": "HIGH"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_cors_mandipro.py", "/app/test_reports/pytest/pytest_cors.xml"],
+  "action_items": [
+    "server.py CORS: never pass allow_origins=['*'] with allow_credentials=True. When CORS_ORIGINS='*', use allow_origin_regex=r'https?://.*' (Starlette then always echoes the exact origin, even on requests with no cookies). Or always build an explicit list that includes https://mandipro.in and https://www.mandipro.in. Example: allow_origins=cors_origins_without_star, allow_origin_regex=(r'https?://.*' if wildcard else None).",
+    "Re-verify: curl -X POST $URL/api/auth/login -H 'Origin: https://mandipro.in' with NO Cookie header must return 'access-control-allow-origin: https://mandipro.in' (currently returns '*')."
+  ],
+  "critical_code_review_comments": [
+    "server.py:3054 os.environ.get('CORS_ORIGINS', 'http://localhost:3000') has a default value, which goes against the 'no defaults, fail fast' env rule (minor).",
+    "The production-domain loop does nothing when env is '*', so it relies on wildcard behaviour that does not work with credentials for real responses."
+  ],
+  "updated_files": ["/app/backend/tests/test_cors_mandipro.py"],
+  "success_rate": {"backend": "69% (9/13)", "frontend": "N/A"},
+  "seed_data_creation": "None. No data was created or changed.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run: REACT_APP_BACKEND_URL=<url> pytest /app/backend/tests/test_cors_mandipro.py -p no:xdist -v. The 4 failing tests check that real requests WITHOUT a cookie echo the exact origin. test_explicit_env_path_in_process imports server.py in a subprocess with CORS_ORIGINS overridden; if the fix changes the cors_origins variable name or format, update that assertion.",
+  "rca of the issue": "Reproduction: curl -i -X POST <url>/api/auth/login -H 'Origin: https://mandipro.in' -H 'Content-Type: application/json' -d '{admin creds}' returns access-control-allow-origin: * and access-control-allow-credentials: true. Adding -H 'Cookie: x=1' returns access-control-allow-origin: https://mandipro.in. Root cause: Starlette CORSMiddleware.simple_response echoes the request origin only when allow_all_origins is True AND a cookie is present. Preflight always echoes it, which is why the main agent's preflight curl looked correct. Fix: use allow_origin_regex for wildcard mode, or use explicit origins."
+}

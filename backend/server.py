@@ -3052,14 +3052,17 @@ app.include_router(api_router)
 
 # Read CORS origins from env (comma-separated). Defaults safe for local dev.
 _cors_env = os.environ.get("CORS_ORIGINS", "http://localhost:3000")
-if _cors_env.strip() == "*":
-    cors_origins = ["*"]
+_wildcard = _cors_env.strip() == "*"
+if _wildcard:
+    cors_origins = []
+    cors_origin_regex = r"https?://.*"
 else:
     cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()]
+    cors_origin_regex = None
 
 # Always allow the production domain(s), regardless of env configuration
 for _prod_origin in ("https://mandipro.in", "https://www.mandipro.in"):
-    if cors_origins != ["*"] and _prod_origin not in cors_origins:
+    if not _wildcard and _prod_origin not in cors_origins:
         cors_origins.append(_prod_origin)
 
 # Tenant middleware (added FIRST so CORS wraps it; runs INSIDE CORS for actual requests)
@@ -3069,6 +3072,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
     allow_origins=cors_origins,
+    allow_origin_regex=cors_origin_regex,
     allow_methods=["*"],
     allow_headers=["*"],
 )
