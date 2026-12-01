@@ -1,0 +1,37 @@
+{
+  "summary": "Tested the fix for the GET /api/bepaari-ledger crash on None values (backend only). The fix works. On the DEMO tenant I wrote TEST_ docs straight into Mongo with None in every requested numeric field: bepaari opening_balance, commission_percent, flat_rate_per_goat and jb_rate_override; sale gross_amount and quantity; cash_book amount for MOTOR, BHUSSA, GAWALI, CASH_ADV and PAYMENT; adjustment amount in 3 directions. The ledger returned 200 with the expected numbers, None counted as 0, with and without as_on_date. On the MAIN tenant (read-only), ledger balance, net_payable, commission and total_deductions match my copy of the old calculation exactly for all 25 active bepaaris. Balance-sheet bepaari_payables and bepaari_advances match the ledger, balance-sheet difference is 0, and the AMANAT head-statement closing_balance equals balance-sheet amanat. The JV directional suite passed 9/9; I ran a copy with the /api/demo/reset calls removed. One problem remains: with the same None data, GET /api/balance-sheet still returns 500 (TypeError at server.py:1604), because the fix only covers get_bepaari_ledger.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "/api/balance-sheet", "issue": "Returns 500 'TypeError: unsupported operand type(s) for +: int and NoneType' at server.py:1604 when an adjustment has amount=None. get_balance_sheet sums a[\"amount\"] / c[\"amount\"] with no None check (around lines 1510-1638). It calls the fixed get_bepaari_ledger first, but its own sums still crash. The same live data that caused the ledger 500 will very likely also break Balance Sheet, the dashboard (it uses balance_sheet, line ~2091) and the export (line ~2704). This was out of scope for this fix, but it is the next likely production 500.", "priority": "HIGH"}
+    ],
+    "minor": [
+      {"endpoint": "/api/bepaari-ledger", "issue": "When commission_percent is None, the code falls back to settings.commission_rate instead of 0. This is consistent with how a missing key behaves and is arguably correct, but it differs from the literal 'treat None as 0' wording. Confirm this is what you want."},
+      {"endpoint": "/api/bepaari-ledger", "issue": "s[\"bepaari_id\"], s[\"date\"] and b[\"name\"] are still read with direct indexing. A sale without bepaari_id or date would raise KeyError and return 500. This is not a numeric field, so it was not part of the brief."},
+      {"endpoint": "/api/dukandar-ledger, cash-book create (server.py:605)", "issue": "These were not hardened against None. The backend log also shows an earlier int+NoneType crash in create_cash_book_entry at line 605."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_bepaari_ledger_null_safety.py",
+    "/app/backend/tests/run_jv_noreset.sh",
+    "/app/test_reports/pytest/pytest_null_safety.xml",
+    "/app/test_reports/pytest/pytest_jv_directional.xml"
+  ],
+  "action_items": [
+    "Apply the same None-to-0 coercion in get_balance_sheet for every a[\"amount\"], c[\"amount\"], p[\"amount\"], s[\"gross_amount\"], s[\"dukandar_amount\"] and settings.get(...) sum (lines ~1500-1640). The live data that broke the ledger will otherwise break the balance sheet and dashboard.",
+    "Optional: find and fix the null-valued documents in live production with a careful, filtered query, and add Pydantic validation (non-null floats with default 0) on create/update so new None values cannot be saved."
+  ],
+  "critical_code_review_comments": [
+    "The nz() fix in get_bepaari_ledger is correct and complete for the numeric fields listed. Results for non-None data are identical to before (verified on live data).",
+    "get_balance_sheet duplicates the ledger math but was not hardened. Pull the None-safe sum into one shared helper (e.g. sum_amt(items, pred)) so all ledgers behave the same.",
+    "serialize_docs(sales) and serialize_docs(cash_entries) run again inside the per-bepaari loop (O(N*M)). Serialize once before the loop."
+  ],
+  "updated_files": ["/app/backend/tests/test_bepaari_ledger_null_safety.py", "/app/backend/tests/run_jv_noreset.sh"],
+  "success_rate": {"backend": "17/18 (94%) - the only failure is balance-sheet with None data, outside the fix's scope; bepaari-ledger fix 100%", "frontend": "not tested (backend-only request)"},
+  "seed_data_creation": "Wrote TEST_<tag> bepaaris, daily_sales, cash_book and adjustments into test_database_demo, then deleted them by their inserted ids at fixture teardown and confirmed 0 remain. The JV run's created docs (5 bepaaris, 4 dukandars, 6 adjustments) were deleted by an _id before/after diff. No MAIN tenant data was written. /api/demo/reset was NOT called. Side effects: get_settings creates a default settings doc in the demo DB on first read, and the demo activity_log may have gained entries.",
+  "test_credentials": "admin@mandi.com / mandi@2026 (read-only), demo@mandipro.in / demo@2026 (mutations)",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run with -p no:xdist: test_bepaari_ledger_null_safety.py uses a class-scoped injection fixture. The last test (balance-sheet with None data) is expected to fail until get_balance_sheet is hardened. run_jv_noreset.sh runs the JV suite without demo reset and cleans up created docs. The demo DB was empty (0 bepaaris) before testing.",
+  "rca of the issue": "Root cause: get_bepaari_ledger used sum(x['amount']) and b.get('opening_balance', 0) directly. dict.get's default does not apply when the key exists with value None, and sum() raises float + NoneType when it reaches a None. The main tenant's current preview data has no None numeric fields (flat_rate_per_goat is None on all 27 bepaaris, but that is falsy and handled), so I reproduced the crash with injected None data on the demo tenant. The fix's nz() wrapper resolves it for the ledger. Remaining: the balance sheet has the same pattern and still fails."
+}
