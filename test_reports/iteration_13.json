@@ -1,0 +1,20 @@
+{
+  "summary": "Verified None-safety fix for /api/head-statement/{MANDI_EXPENSE,ZAKAT,CASH,BANK} (_head_entries nz + signed_delta/totals/subtype_summary nz). git diff confirms changes are strictly scoped to those 4 branches + get_head_statement; BF_DISCOUNT/MHN_PERSONAL/KK/JB/COMMISSION/CAPITAL/AMANAT branches untouched. New suite 33/33 pass: MAIN tenant exact reference values match (MANDI_EXPENSE 109905/40/109905/0, ZAKAT 30111/2/23000/0, CASH 554980/440/12307220/11977478, BANK 306490/292/6219483/6449240), BS difference 0, all 11 heads match BS. DEMO tenant: injected None amounts on all 6 mandi-expense subtypes across CASH/BANK/UPI/TRANSFER, ZAKAT PROVISION/PAID, RECEIPTs with amount/bf_disc None, and None-amount adjustments touching all 4 heads on both sides, on 2 dates (2025-06-01 and 2026-02-15). All 4 heads return 200, None is treated as 0, closing/total deltas exactly match expected values, entry counts are exact, and from_date/to_date roll-forward works. Regressions: iteration_11 + iteration_12 + test_head_statement = 61/61 pass; JV directional 9/9 pass (no-reset runner).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/head-statement/{any}", "issue": "Outside the requested scope: if a settings opening key (opening_cash, opening_bank, mandi_exp_opening, zakat_opening) is stored as None, book_opening comes back as None, because settings.get(key, 0) returns None when the key exists. In the probe the demo head had no entries and the response was 200 with closing_balance=None. With entries present it would very likely crash at `running += signed_delta(e)` (None + int). This crash path was not directly reproduced. Fix: book_opening = nz(settings.get(...))."},
+      {"endpoint": "/api/head-statement/{MHN_PERSONAL,JB,...}", "issue": "Side effect of making signed_delta None-safe (the user asked for that): the out-of-scope heads now also return 200 with None amounts, not a 500. But their entries still carry raw debit=None in the JSON, because their _head_entries branches were left unchanged as the user scoped. This is not a regression, just a note."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_head_statement_null_safety.py", "/app/test_reports/pytest/iteration_13_head_null.xml", "/app/test_reports/pytest/pytest_jv_directional.xml"],
+  "action_items": ["Optional (needs user approval, outside current scope): wrap book_opening in nz() inside get_head_statement so a None settings opening cannot produce a None closing_balance or a TypeError."],
+  "critical_code_review_comments": ["nz lambda is defined twice (in _head_entries and get_head_statement); a single module-level helper would be DRY.", "server.py is 3145 lines and should be split into modules."],
+  "updated_files": ["/app/backend/tests/test_head_statement_null_safety.py"],
+  "success_rate": {"backend": "100%", "frontend": "N/A"},
+  "seed_data_creation": "None persisted. TEST_ docs were inserted directly into the demo DB and deleted by id. Demo settings keys were set to None for a probe and then restored (verified 0.0). Verified 0 TEST_ docs remain in both the demo and main DBs. MAIN tenant was read-only.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run `pytest tests/test_head_statement_null_safety.py -p no:xdist` for the head-statement None-safety regression (MAIN reference values are hardcoded). Use tests/run_jv_noreset.sh for JV tests without demo reset."
+}
