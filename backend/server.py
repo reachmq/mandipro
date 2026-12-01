@@ -1234,31 +1234,35 @@ async def get_bepaari_ledger(as_on_date: Optional[str] = None, user: dict = Depe
     settings = await get_settings()
     
     ledger = []
+    nz = lambda v: 0 if v is None else v  # None-safe numeric coercion
     for b in serialize_docs(bepaaris):
         b_sales = [s for s in serialize_docs(sales) if s["bepaari_id"] == b["id"]]
         b_cash = [c for c in serialize_docs(cash_entries) if c.get("party_id") == b["id"]]
         
-        gross = sum(s["gross_amount"] for s in b_sales)
-        qty = sum(s["quantity"] for s in b_sales)
+        gross = sum(nz(s.get("gross_amount")) for s in b_sales)
+        qty = sum(nz(s.get("quantity")) for s in b_sales)
         
         # Count unique market days for KK calculation
         market_days = len(set(s["date"] for s in b_sales))
         
         if b.get("flat_rate_per_goat"):
-            commission = b["flat_rate_per_goat"] * qty
+            commission = nz(b.get("flat_rate_per_goat")) * qty
         else:
-            commission = gross * (b.get("commission_percent", settings.get("commission_rate", 4)) / 100)
+            comm_pct = b.get("commission_percent")
+            if comm_pct is None:
+                comm_pct = nz(settings.get("commission_rate", 4))
+            commission = gross * (comm_pct / 100)
         
         # KK is charged per market day, not flat
-        kk = settings.get("kk_fixed", 100) * market_days if market_days > 0 else 0
-        b_jb_rate = b.get("jb_rate_override") if b.get("jb_rate_override") is not None else settings.get("jb_rate", 10)
+        kk = nz(settings.get("kk_fixed", 100)) * market_days if market_days > 0 else 0
+        b_jb_rate = b.get("jb_rate_override") if b.get("jb_rate_override") is not None else nz(settings.get("jb_rate", 10))
         jb = qty * b_jb_rate
         
-        motor = sum(c["amount"] for c in b_cash if c.get("sub_type") == "MOTOR")
-        bhussa = sum(c["amount"] for c in b_cash if c.get("sub_type") == "BHUSSA")
-        gawali = sum(c["amount"] for c in b_cash if c.get("sub_type") == "GAWALI")
-        cash_adv = sum(c["amount"] for c in b_cash if c.get("sub_type") == "CASH_ADV")
-        payments = sum(c["amount"] for c in b_cash if c.get("sub_type") == "PAYMENT")
+        motor = sum(nz(c.get("amount")) for c in b_cash if c.get("sub_type") == "MOTOR")
+        bhussa = sum(nz(c.get("amount")) for c in b_cash if c.get("sub_type") == "BHUSSA")
+        gawali = sum(nz(c.get("amount")) for c in b_cash if c.get("sub_type") == "GAWALI")
+        cash_adv = sum(nz(c.get("amount")) for c in b_cash if c.get("sub_type") == "CASH_ADV")
+        payments = sum(nz(c.get("amount")) for c in b_cash if c.get("sub_type") == "PAYMENT")
         
         # Adjustments handling — covers all 6 directional cases for a Bepaari (payable account):
         # The current app uses "cash-flow" convention: Debit = source of funds, Credit = destination.
@@ -1273,30 +1277,31 @@ async def get_bepaari_ledger(as_on_date: Optional[str] = None, user: dict = Depe
         PAYABLE_TYPES = ["BEPAARI", "CAPITAL", "LOAN", "AMANAT"]
         expense_heads = ["MANDI_EXPENSE", "BF_DISCOUNT", "MHN_PERSONAL", "COMMISSION", "KK", "JB", "ZAKAT", "CASH", "BANK"]
         all_adjs = serialize_docs(adjustments)
-        adj_credit_from_receivable = sum(a["amount"] for a in all_adjs
+        adj_credit_from_receivable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("credit_type") == "BEPAARI" and a.get("credit_party_id") == b["id"]
             and a.get("debit_type") in RECEIVABLE_TYPES)
-        adj_credit_from_payable = sum(a["amount"] for a in all_adjs
+        adj_credit_from_payable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("credit_type") == "BEPAARI" and a.get("credit_party_id") == b["id"]
             and a.get("debit_type") in PAYABLE_TYPES)
-        adj_credit_from_expense = sum(a["amount"] for a in all_adjs
+        adj_credit_from_expense = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("credit_type") == "BEPAARI" and a.get("credit_party_id") == b["id"]
             and a.get("debit_type") in expense_heads)
-        adj_debit_to_receivable = sum(a["amount"] for a in all_adjs
+        adj_debit_to_receivable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("debit_type") == "BEPAARI" and a.get("debit_party_id") == b["id"]
             and a.get("credit_type") in RECEIVABLE_TYPES)
-        adj_debit_to_payable = sum(a["amount"] for a in all_adjs
+        adj_debit_to_payable = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("debit_type") == "BEPAARI" and a.get("debit_party_id") == b["id"]
             and a.get("credit_type") in PAYABLE_TYPES)
-        adj_debit_to_expense = sum(a["amount"] for a in all_adjs
+        adj_debit_to_expense = sum(nz(a.get("amount")) for a in all_adjs
             if a.get("debit_type") == "BEPAARI" and a.get("debit_party_id") == b["id"]
             and a.get("credit_type") in expense_heads)
         # Backwards-compat aliases (used by dashboard summaries)
         adj_credit_party = adj_credit_from_receivable  # legacy field
         adj_credit_expense = adj_credit_from_expense   # legacy field
         
+        opening = nz(b.get("opening_balance"))
         total_ded = commission + kk + jb + motor + bhussa + gawali + cash_adv
-        net_payable = b.get("opening_balance", 0) + gross - total_ded
+        net_payable = opening + gross - total_ded
         balance = (net_payable - payments
                    - adj_credit_from_receivable
                    + adj_credit_from_payable
@@ -1309,7 +1314,7 @@ async def get_bepaari_ledger(as_on_date: Optional[str] = None, user: dict = Depe
             "id": b["id"],
             "name": b["name"],
             "phone": b.get("phone", ""),
-            "opening": b.get("opening_balance", 0),
+            "opening": opening,
             "gross_sales": gross,
             "quantity": qty,
             "commission": commission,
