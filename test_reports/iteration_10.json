@@ -1,0 +1,20 @@
+{
+  "summary": "Re-test of the mandipro.in CORS fix. All 13 tests in test_cors_mandipro.py passed, and all 9 tests in test_jv_directional.py passed. Checked separately with curl: a real POST to /api/auth/login from https://mandipro.in and from https://www.mandipro.in, with no cookie, returns the exact origin in access-control-allow-origin, plus allow-credentials: true and Vary: Origin. It no longer returns '*'. GET /api/balance-sheet echoes the origin the same way. Preflight OPTIONS returns 200 for both domains. An in-process check with CORS_ORIGINS set to an explicit list confirms both production domains are added automatically and https://evil.com gets a 400. Regressions all pass: head-statement closing balances for MANDI_EXPENSE and AMANAT match /api/balance-sheet, /api/bepaaris returns 401 without a token and 200 with one, and journal voucher (JV) accounting is unaffected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "CORS middleware (server.py ~3053-3078)", "issue": "Security note: when CORS_ORIGINS='*', the regex r'https?://.*' echoes ANY origin together with allow-credentials: true. Confirmed: Origin https://evil.com gets access-control-allow-origin: https://evil.com and credentials: true. Any website can then make credentialed requests with the user's cookies and read the responses. For production, set CORS_ORIGINS to an explicit list; the two mandipro.in domains are added automatically."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": ["/app/backend/tests/test_cors_mandipro.py", "/app/backend/tests/test_jv_directional.py", "/app/test_reports/pytest/pytest_cors_iter10.xml"],
+  "action_items": ["Recommended: in production, set CORS_ORIGINS to an explicit list (e.g. 'https://mandipro.in,https://www.mandipro.in') instead of '*'. The wildcard regex combined with credentials allows credentialed cross-site requests from any site."],
+  "critical_code_review_comments": ["The wildcard regex plus allow_credentials=True works the same as reflecting any origin. That is fine for the preview environment but should not be used in production.", "The CORS_ORIGINS fallback default 'http://localhost:3000' goes against the rule that env vars should have no defaults (minor)."],
+  "updated_files": [],
+  "success_rate": {"backend": "100%", "frontend": "N/A"},
+  "test_credentials": "admin@mandi.com / mandi@2026",
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Run the tests with REACT_APP_BACKEND_URL exported from /app/frontend/.env (it is not set in the shell). Use -p no:xdist for test_cors_mandipro.py. The JV list endpoint is not /api/journal-vouchers (that returns 404); use test_jv_directional.py for JV coverage."
+}
